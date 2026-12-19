@@ -8,7 +8,7 @@ require (
 	github.com/dal-go/dalgo v0.105.4
 	github.com/dal-go/record v0.1.6-0.20261201094123-a7001b3b931a
 	github.com/sneat-co/sneat-ext-contracts/sportius v0.3.4
-	github.com/sneat-co/sneat-go-core v0.91.10
+	github.com/sneat-co/sneat-go-core v0.91.11
 )
 
 require (
