@@ -1137,3 +1137,34 @@ func TestTwoPlayerRosterIsStableForUsersWithSeveralContacts(t *testing.T) {
 		request.ExpectedVersion = snapshot.Version
 	}
 }
+
+// An update that fails, or is cancelled on the way, leaves nothing behind.
+func TestMemoryRepositoryRollsBackFailedUpdates(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		finish func(cancel func()) error
+		want   error
+	}{
+		"completed": {finish: func(func()) error { return nil }},
+		"refused":   {finish: func(func()) error { return ErrConflict }, want: ErrConflict},
+		"cancelled": {finish: func(cancel func()) error { cancel(); return nil }, want: context.Canceled},
+	} {
+		repository := NewMemoryRepository()
+		ctx, cancel := context.WithCancel(context.Background())
+		err := repository.Update(ctx, func(tx RepositoryWriter) error {
+			tx.PutTeam(models4sportius.TeamRecord{Profile: sportius.TeamProfile{SpaceID: "team-1"}})
+			return tt.finish(cancel)
+		})
+		cancel()
+		if !errors.Is(err, tt.want) {
+			t.Errorf("%s: error = %v, want %v", name, err, tt.want)
+		}
+		var stored bool
+		if err = repository.View(context.Background(), func(tx RepositoryReader) error {
+			_, stored = tx.GetTeam("team-1")
+			return nil
+		}); err != nil || stored != (tt.want == nil) {
+			t.Errorf("%s: stored = %v, %v", name, stored, err)
+		}
+	}
+}
