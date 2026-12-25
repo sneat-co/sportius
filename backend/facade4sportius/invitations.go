@@ -153,13 +153,10 @@ func (s *Service) AcceptInvitation(
 		return sportius.InvitationAcceptance{}, err
 	}
 
-	switch record.Invitation.Kind {
-	case sportius.SpaceKindTeam:
+	if scope == sportius.RoleScopeTeam {
 		err = s.acceptTeamInvitation(ctx, actorUserID, record, request.RequestID, participant)
-	case sportius.SpaceKindClub:
+	} else {
 		err = s.acceptClubInvitation(ctx, actorUserID, record, request.RequestID, participant)
-	default:
-		err = invalidField("kind", "unsupported invitation space kind")
 	}
 	if err != nil {
 		return sportius.InvitationAcceptance{}, err
@@ -178,34 +175,20 @@ func (s *Service) acceptTeamInvitation(
 	requestID string,
 	participant sportius.Participant,
 ) error {
-	team, err := s.getTeamRecord(ctx, invitation.Invitation.SpaceID)
-	if err != nil {
-		return err
-	}
-	return mapRepositoryError(s.repository.Update(ctx, func(writer RepositoryWriter) error {
-		storedInvitation, ok := writer.GetInvitation(invitation.Invitation.InvitationID)
+	return s.recordInvitationAcceptance(ctx, actorUserID, invitation, requestID, func(writer RepositoryWriter) ([]sportius.RoleID, error) {
+		team, ok := writer.GetTeam(invitation.Invitation.SpaceID)
 		if !ok {
-			return ErrNotFound
+			return nil, ErrNotFound
 		}
-		if storedInvitation.Status == sportius.InvitationStatusAccepted {
-			if storedInvitation.AcceptedByUserID != actorUserID {
-				return ErrConflict
-			}
-			return nil
-		}
-		storedTeam, ok := writer.GetTeam(team.Profile.SpaceID)
-		if !ok {
-			return ErrNotFound
-		}
-		participant = reconcileTeamClaimedParticipant(&storedTeam, participant)
-		storedTeam.Participants[participant.ContactID] = participant
-		storedTeam.MemberUserRoles[actorUserID] = append([]sportius.RoleID(nil), participant.RoleIDs...)
-		delete(storedTeam.JoinRequests, actorUserID)
-		markInvitationAccepted(&storedInvitation, actorUserID, requestID, participant.RoleIDs)
-		writer.PutTeam(storedTeam)
-		writer.PutInvitation(storedInvitation)
-		return nil
-	}))
+		participant := reconcileClaimedParticipant(team.Participants, participant, func(oldContactID string) {
+			remapTeamContactReferences(&team, oldContactID, participant.ContactID)
+		})
+		team.Participants[participant.ContactID] = participant
+		team.MemberUserRoles[actorUserID] = append([]sportius.RoleID(nil), participant.RoleIDs...)
+		delete(team.JoinRequests, actorUserID)
+		writer.PutTeam(team)
+		return participant.RoleIDs, nil
+	})
 }
 
 func (s *Service) acceptClubInvitation(
@@ -215,31 +198,47 @@ func (s *Service) acceptClubInvitation(
 	requestID string,
 	participant sportius.Participant,
 ) error {
-	club, err := s.getClubRecord(ctx, invitation.Invitation.SpaceID)
-	if err != nil {
-		return err
-	}
+	return s.recordInvitationAcceptance(ctx, actorUserID, invitation, requestID, func(writer RepositoryWriter) ([]sportius.RoleID, error) {
+		club, ok := writer.GetClub(invitation.Invitation.SpaceID)
+		if !ok {
+			return nil, ErrNotFound
+		}
+		participant := reconcileClaimedParticipant(club.Participants, participant, func(oldContactID string) {
+			remapStringValues(club.ParticipantRequests, oldContactID, participant.ContactID)
+		})
+		club.Participants[participant.ContactID] = participant
+		club.MemberRoles[actorUserID] = append([]sportius.RoleID(nil), participant.RoleIDs...)
+		writer.PutClub(club)
+		return participant.RoleIDs, nil
+	})
+}
+
+// recordInvitationAcceptance adds the claimed participant to its Space
+// projection and marks the invitation accepted, once, in one transaction.
+func (s *Service) recordInvitationAcceptance(
+	ctx context.Context,
+	actorUserID string,
+	invitation models4sportius.InvitationRecord,
+	requestID string,
+	addParticipant func(RepositoryWriter) ([]sportius.RoleID, error),
+) error {
 	return mapRepositoryError(s.repository.Update(ctx, func(writer RepositoryWriter) error {
-		storedInvitation, ok := writer.GetInvitation(invitation.Invitation.InvitationID)
+		stored, ok := writer.GetInvitation(invitation.Invitation.InvitationID)
 		if !ok {
 			return ErrNotFound
 		}
-		if storedInvitation.Status == sportius.InvitationStatusAccepted {
-			if storedInvitation.AcceptedByUserID != actorUserID {
+		if stored.Status == sportius.InvitationStatusAccepted {
+			if stored.AcceptedByUserID != actorUserID {
 				return ErrConflict
 			}
 			return nil
 		}
-		storedClub, ok := writer.GetClub(club.Profile.SpaceID)
-		if !ok {
-			return ErrNotFound
+		roles, err := addParticipant(writer)
+		if err != nil {
+			return err
 		}
-		participant = reconcileClubClaimedParticipant(&storedClub, participant)
-		storedClub.Participants[participant.ContactID] = participant
-		storedClub.MemberRoles[actorUserID] = append([]sportius.RoleID(nil), participant.RoleIDs...)
-		markInvitationAccepted(&storedInvitation, actorUserID, requestID, participant.RoleIDs)
-		writer.PutClub(storedClub)
-		writer.PutInvitation(storedInvitation)
+		markInvitationAccepted(&stored, actorUserID, requestID, roles)
+		writer.PutInvitation(stored)
 		return nil
 	}))
 }
@@ -474,53 +473,23 @@ func participantFromInvitationClaim(
 	}, nil
 }
 
-// reconcileTeamClaimedParticipant keeps the claimed generic contact as the
-// Sportius identity and remaps every local contact-ID reference before
-// removing a superseded same-user projection.
-func reconcileTeamClaimedParticipant(
-	team *models4sportius.TeamRecord,
+// reconcileClaimedParticipant keeps the claimed generic contact as the Sportius
+// identity. It takes over the roles already held by that contact and by any
+// superseded projection of the same user, which it removes; onSuperseded lets
+// the caller remap references to the removed contact ID.
+func reconcileClaimedParticipant(
+	participants map[string]sportius.Participant,
 	claimed sportius.Participant,
+	onSuperseded func(oldContactID string),
 ) sportius.Participant {
-	if existing, ok := team.Participants[claimed.ContactID]; ok {
-		claimed.RoleIDs = mergeRoles(existing.RoleIDs, claimed.RoleIDs)
-		if claimed.DisplayName == "" {
-			claimed.DisplayName = existing.DisplayName
-		}
-	}
-	for contactID, existing := range team.Participants {
-		if contactID == claimed.ContactID || existing.UserID == "" || existing.UserID != claimed.UserID {
+	claimed.RoleIDs = mergeRoles(participants[claimed.ContactID].RoleIDs, claimed.RoleIDs)
+	for contactID, existing := range participants {
+		if contactID == claimed.ContactID || existing.UserID != claimed.UserID {
 			continue
 		}
 		claimed.RoleIDs = mergeRoles(existing.RoleIDs, claimed.RoleIDs)
-		if claimed.DisplayName == "" {
-			claimed.DisplayName = existing.DisplayName
-		}
-		remapTeamContactReferences(team, contactID, claimed.ContactID)
-		delete(team.Participants, contactID)
-	}
-	return claimed
-}
-
-func reconcileClubClaimedParticipant(
-	club *models4sportius.ClubRecord,
-	claimed sportius.Participant,
-) sportius.Participant {
-	if existing, ok := club.Participants[claimed.ContactID]; ok {
-		claimed.RoleIDs = mergeRoles(existing.RoleIDs, claimed.RoleIDs)
-		if claimed.DisplayName == "" {
-			claimed.DisplayName = existing.DisplayName
-		}
-	}
-	for contactID, existing := range club.Participants {
-		if contactID == claimed.ContactID || existing.UserID == "" || existing.UserID != claimed.UserID {
-			continue
-		}
-		claimed.RoleIDs = mergeRoles(existing.RoleIDs, claimed.RoleIDs)
-		if claimed.DisplayName == "" {
-			claimed.DisplayName = existing.DisplayName
-		}
-		remapStringValues(club.ParticipantRequests, contactID, claimed.ContactID)
-		delete(club.Participants, contactID)
+		onSuperseded(contactID)
+		delete(participants, contactID)
 	}
 	return claimed
 }

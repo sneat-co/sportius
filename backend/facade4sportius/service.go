@@ -465,12 +465,6 @@ func (s *Service) UpdateTeam(ctx context.Context, actorUserID, spaceID string, r
 			}
 			return nil
 		}
-		if stored.UpdateRequestFingerprints == nil {
-			stored.UpdateRequestFingerprints = make(map[string]string)
-		}
-		if stored.UpdateRequestVersions == nil {
-			stored.UpdateRequestVersions = make(map[string]uint64)
-		}
 		stored.UpdateRequestFingerprints[updateKey] = updateFingerprint
 		writer.PutTeam(stored)
 		current = stored
@@ -620,21 +614,19 @@ func (s *Service) JoinTeam(ctx context.Context, actorUserID, spaceID string, req
 	if err != nil {
 		return sportius.JoinTeamResponse{}, coreFailure("sportius.error.access_check", err)
 	}
+	// A repeated command may find its actor already a member, so both the first
+	// attempt and the repeat must ask for the same generic contact.
+	participantRequestID := joinKey + ":join"
 	if access.IsMember {
-		currentRoles := team.MemberUserRoles[actorUserID]
 		response.Status = sportius.JoinStatusJoined
-		response.RoleIDs = mergeRoles(currentRoles, roles)
 		participant, hasParticipant := participantByUserID(team.Participants, actorUserID)
 		if !hasParticipant {
 			participant, err = s.createUserParticipant(
-				ctx, actorUserID, spaceID, joinKey+":rebuild", response.RoleIDs, false,
+				ctx, actorUserID, spaceID, participantRequestID, mergeRoles(team.MemberUserRoles[actorUserID], roles), false,
 			)
 			if err != nil {
 				return sportius.JoinTeamResponse{}, err
 			}
-		} else {
-			participant.RoleIDs = mergeRoles(participant.RoleIDs, response.RoleIDs)
-			response.RoleIDs = participant.RoleIDs
 		}
 		if err = s.repository.Update(ctx, func(writer RepositoryWriter) error {
 			stored, ok := writer.GetTeam(spaceID)
@@ -645,13 +637,13 @@ func (s *Service) JoinTeam(ctx context.Context, actorUserID, spaceID string, req
 				existingFingerprint != joinFingerprint {
 				return ErrConflict
 			}
-			response.RoleIDs = mergeRoles(stored.MemberUserRoles[actorUserID], response.RoleIDs)
+			if current, ok := participantByUserID(stored.Participants, actorUserID); ok {
+				participant = current
+			}
+			response.RoleIDs = mergeRoles(mergeRoles(stored.MemberUserRoles[actorUserID], participant.RoleIDs), roles)
 			stored.MemberUserRoles[actorUserID] = response.RoleIDs
 			participant.RoleIDs = mergeRoles(participant.RoleIDs, response.RoleIDs)
 			stored.Participants[participant.ContactID] = participant
-			if stored.JoinCommandFingerprints == nil {
-				stored.JoinCommandFingerprints = make(map[string]string)
-			}
 			stored.JoinCommandFingerprints[joinKey] = joinFingerprint
 			writer.PutTeam(stored)
 			return nil
@@ -681,12 +673,6 @@ func (s *Service) JoinTeam(ctx context.Context, actorUserID, spaceID string, req
 				}
 				return nil
 			}
-			if stored.JoinCommandFingerprints == nil {
-				stored.JoinCommandFingerprints = make(map[string]string)
-			}
-			if stored.JoinRequests == nil {
-				stored.JoinRequests = make(map[string]models4sportius.JoinRequestRecord)
-			}
 			stored.JoinRequests[actorUserID] = models4sportius.JoinRequestRecord{
 				RequestID:   response.MembershipRequestID,
 				UserID:      actorUserID,
@@ -705,7 +691,7 @@ func (s *Service) JoinTeam(ctx context.Context, actorUserID, spaceID string, req
 		return response, nil
 	}
 
-	participant, err := s.createUserParticipant(ctx, actorUserID, spaceID, joinKey+":join", roles, false)
+	participant, err := s.createUserParticipant(ctx, actorUserID, spaceID, participantRequestID, roles, false)
 	if err != nil {
 		return sportius.JoinTeamResponse{}, err
 	}
@@ -727,9 +713,6 @@ func (s *Service) JoinTeam(ctx context.Context, actorUserID, spaceID string, req
 		participant.RoleIDs = response.RoleIDs
 		stored.Participants[participant.ContactID] = participant
 		delete(stored.JoinRequests, actorUserID)
-		if stored.JoinCommandFingerprints == nil {
-			stored.JoinCommandFingerprints = make(map[string]string)
-		}
 		stored.JoinCommandFingerprints[joinKey] = joinFingerprint
 		writer.PutTeam(stored)
 		return nil
@@ -982,12 +965,6 @@ func (s *Service) UpdateClub(ctx context.Context, actorUserID, spaceID string, r
 			}
 			return nil
 		}
-		if stored.UpdateRequestFingerprints == nil {
-			stored.UpdateRequestFingerprints = make(map[string]string)
-		}
-		if stored.UpdateRequestVersions == nil {
-			stored.UpdateRequestVersions = make(map[string]uint64)
-		}
 		stored.UpdateRequestFingerprints[updateKey] = updateFingerprint
 		writer.PutClub(stored)
 		current = stored
@@ -1108,9 +1085,6 @@ func (s *Service) LinkTeamToClub(ctx context.Context, actorUserID string, reques
 		if !ok {
 			return ErrNotFound
 		}
-		if storedTeam.LinkRequestFingerprints == nil {
-			storedTeam.LinkRequestFingerprints = make(map[string]string)
-		}
 		storedTeam.LinkRequestFingerprints[linkRequestKey] = linkFingerprint
 		writer.PutTeam(storedTeam)
 		return nil
@@ -1159,9 +1133,6 @@ func (s *Service) LinkTeamToClub(ctx context.Context, actorUserID string, reques
 		brief := clubBrief(storedClub.Profile)
 		storedTeam.Profile.Club = &brief
 		storedClub.TeamSpaceIDs[storedTeam.Profile.SpaceID] = true
-		if storedClub.ClubManagerRosterTeamIDs == nil {
-			storedClub.ClubManagerRosterTeamIDs = make(map[string]bool)
-		}
 		storedClub.ClubManagerRosterTeamIDs[storedTeam.Profile.SpaceID] = true
 		writer.PutTeam(storedTeam)
 		writer.PutClub(storedClub)

@@ -1,10 +1,11 @@
 package facade4sportius
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -176,10 +177,11 @@ func validateLocation(value *sportius.LocationHint) (*sportius.LocationHint, err
 	result.TogetheredSpotID = strings.TrimSpace(result.TogetheredSpotID)
 	if result.Point != nil {
 		point := *result.Point
-		if point.Latitude < -90 || point.Latitude > 90 {
+		// Written so that NaN, which cannot be fingerprinted, is rejected too.
+		if !(point.Latitude >= -90 && point.Latitude <= 90) {
 			return nil, invalidf("latitude must be between -90 and 90")
 		}
-		if point.Longitude < -180 || point.Longitude > 180 {
+		if !(point.Longitude >= -180 && point.Longitude <= 180) {
 			return nil, invalidf("longitude must be between -180 and 180")
 		}
 		result.Point = &point
@@ -231,21 +233,11 @@ func invalidf(format string, args ...any) error {
 }
 
 func hasRole(roles []sportius.RoleID, expected sportius.RoleID) bool {
-	for _, role := range roles {
-		if role == expected {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(roles, expected)
 }
 
 func hasSport(sports []sportius.SportID, expected sportius.SportID) bool {
-	for _, sport := range sports {
-		if sport == expected {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(sports, expected)
 }
 
 func mergeRoles(first, second []sportius.RoleID) []sportius.RoleID {
@@ -279,15 +271,7 @@ func mergeSports(first, second []sportius.SportID) []sportius.SportID {
 }
 
 func sameRoles(first, second []sportius.RoleID) bool {
-	if len(first) != len(second) {
-		return false
-	}
-	for i := range first {
-		if first[i] != second[i] {
-			return false
-		}
-	}
-	return true
+	return slices.Equal(first, second)
 }
 
 func rolesIncludeStaff(roles []sportius.RoleID) bool {
@@ -318,32 +302,34 @@ func commandRequestKey(operation, actorUserID, requestID string) string {
 
 func fingerprintRoles(values []sportius.RoleID) []sportius.RoleID {
 	result := append([]sportius.RoleID(nil), values...)
-	sort.Slice(result, func(i, j int) bool { return result[i] < result[j] })
+	slices.Sort(result)
 	return result
 }
 
 func fingerprintSports(values []sportius.SportID) []sportius.SportID {
 	result := append([]sportius.SportID(nil), values...)
-	sort.Slice(result, func(i, j int) bool { return result[i] < result[j] })
+	slices.Sort(result)
 	return result
 }
 
 func sortTeamBriefs(values []sportius.TeamBrief) {
-	sort.Slice(values, func(i, j int) bool {
-		left, right := normaliseName(values[i].Name), normaliseName(values[j].Name)
-		if left == right {
-			return values[i].SpaceID < values[j].SpaceID
-		}
-		return left < right
+	sortByName(values, func(brief sportius.TeamBrief) (string, string) {
+		return normaliseName(brief.Name), brief.SpaceID
 	})
 }
 
 func sortClubBriefs(values []sportius.ClubBrief) {
-	sort.Slice(values, func(i, j int) bool {
-		left, right := normaliseName(values[i].Name), normaliseName(values[j].Name)
-		if left == right {
-			return values[i].SpaceID < values[j].SpaceID
-		}
-		return left < right
+	sortByName(values, func(brief sportius.ClubBrief) (string, string) {
+		return normaliseName(brief.Name), brief.SpaceID
+	})
+}
+
+// sortByName orders values by name and then by ID, so equal names keep a
+// stable order.
+func sortByName[T any](values []T, nameAndID func(T) (name, id string)) {
+	slices.SortFunc(values, func(a, b T) int {
+		aName, aID := nameAndID(a)
+		bName, bID := nameAndID(b)
+		return cmp.Or(strings.Compare(aName, bName), strings.Compare(aID, bID))
 	})
 }

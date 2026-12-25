@@ -5,7 +5,11 @@
 // needed to render Sportius profiles and to make Sportius commands idempotent.
 package models4sportius
 
-import sportius "github.com/sneat-co/sneat-ext-contracts/sportius"
+import (
+	"maps"
+
+	sportius "github.com/sneat-co/sneat-ext-contracts/sportius"
+)
 
 // PersonalProfileRecord is stored under the authenticated user's personal
 // Space Sportius extension namespace. UserID remains as the profile subject;
@@ -110,7 +114,8 @@ type InvitationRecord struct {
 }
 
 // Clone helpers ensure repository callers never mutate stored state through a
-// slice, map, or pointer retained from an earlier transaction.
+// slice, map, or pointer retained from an earlier transaction. Every map in a
+// cloned record is non-nil, so callers can write to it without checking.
 func ClonePersonalProfileRecord(v PersonalProfileRecord) PersonalProfileRecord {
 	result := PersonalProfileRecord{
 		SpaceID: v.SpaceID,
@@ -143,18 +148,18 @@ func CloneTeamRecord(v TeamRecord) TeamRecord {
 		CreateSportID:                  v.CreateSportID,
 		CreateFingerprint:              v.CreateFingerprint,
 		ProfileVersion:                 v.ProfileVersion,
-		OwnerUserIDs:                   cloneBoolMap(v.OwnerUserIDs),
+		OwnerUserIDs:                   cloneMap(v.OwnerUserIDs),
 		MemberUserRoles:                cloneRoleMap(v.MemberUserRoles),
 		Participants:                   cloneParticipants(v.Participants),
-		ParticipantRequests:            cloneStringMap(v.ParticipantRequests),
-		ParticipantRequestFingerprints: cloneStringMap(v.ParticipantRequestFingerprints),
-		GuardianRequests:               cloneStringMap(v.GuardianRequests),
-		GuardianRequestFingerprints:    cloneStringMap(v.GuardianRequestFingerprints),
-		RoleRequestFingerprints:        cloneStringMap(v.RoleRequestFingerprints),
-		UpdateRequestFingerprints:      cloneStringMap(v.UpdateRequestFingerprints),
-		UpdateRequestVersions:          cloneUint64Map(v.UpdateRequestVersions),
-		JoinCommandFingerprints:        cloneStringMap(v.JoinCommandFingerprints),
-		LinkRequestFingerprints:        cloneStringMap(v.LinkRequestFingerprints),
+		ParticipantRequests:            cloneMap(v.ParticipantRequests),
+		ParticipantRequestFingerprints: cloneMap(v.ParticipantRequestFingerprints),
+		GuardianRequests:               cloneMap(v.GuardianRequests),
+		GuardianRequestFingerprints:    cloneMap(v.GuardianRequestFingerprints),
+		RoleRequestFingerprints:        cloneMap(v.RoleRequestFingerprints),
+		UpdateRequestFingerprints:      cloneMap(v.UpdateRequestFingerprints),
+		UpdateRequestVersions:          cloneMap(v.UpdateRequestVersions),
+		JoinCommandFingerprints:        cloneMap(v.JoinCommandFingerprints),
+		LinkRequestFingerprints:        cloneMap(v.LinkRequestFingerprints),
 		GuardianLinks:                  make(map[string][]GuardianLink, len(v.GuardianLinks)),
 		JoinRequests:                   make(map[string]JoinRequestRecord, len(v.JoinRequests)),
 	}
@@ -176,16 +181,16 @@ func CloneClubRecord(v ClubRecord) ClubRecord {
 		CreateNameKey:                  v.CreateNameKey,
 		CreateFingerprint:              v.CreateFingerprint,
 		ProfileVersion:                 v.ProfileVersion,
-		OwnerUserIDs:                   cloneBoolMap(v.OwnerUserIDs),
+		OwnerUserIDs:                   cloneMap(v.OwnerUserIDs),
 		MemberRoles:                    cloneRoleMap(v.MemberRoles),
 		Participants:                   cloneParticipants(v.Participants),
-		ParticipantRequests:            cloneStringMap(v.ParticipantRequests),
-		ParticipantRequestFingerprints: cloneStringMap(v.ParticipantRequestFingerprints),
-		RoleRequestFingerprints:        cloneStringMap(v.RoleRequestFingerprints),
-		UpdateRequestFingerprints:      cloneStringMap(v.UpdateRequestFingerprints),
-		UpdateRequestVersions:          cloneUint64Map(v.UpdateRequestVersions),
-		TeamSpaceIDs:                   cloneBoolMap(v.TeamSpaceIDs),
-		ClubManagerRosterTeamIDs:       cloneBoolMap(v.ClubManagerRosterTeamIDs),
+		ParticipantRequests:            cloneMap(v.ParticipantRequests),
+		ParticipantRequestFingerprints: cloneMap(v.ParticipantRequestFingerprints),
+		RoleRequestFingerprints:        cloneMap(v.RoleRequestFingerprints),
+		UpdateRequestFingerprints:      cloneMap(v.UpdateRequestFingerprints),
+		UpdateRequestVersions:          cloneMap(v.UpdateRequestVersions),
+		TeamSpaceIDs:                   cloneMap(v.TeamSpaceIDs),
+		ClubManagerRosterTeamIDs:       cloneMap(v.ClubManagerRosterTeamIDs),
 	}
 }
 
@@ -196,54 +201,33 @@ func CloneInvitationRecord(v InvitationRecord) InvitationRecord {
 }
 
 func cloneTeamProfile(v sportius.TeamProfile) sportius.TeamProfile {
-	if v.Age != nil {
-		age := *v.Age
-		if v.Age.MinAge != nil {
-			minAge := *v.Age.MinAge
-			age.MinAge = &minAge
-		}
-		if v.Age.MaxAge != nil {
-			maxAge := *v.Age.MaxAge
-			age.MaxAge = &maxAge
-		}
-		v.Age = &age
-	}
+	v.Age = cloneAge(v.Age)
 	v.Location = cloneLocation(v.Location)
-	if v.Media != nil {
-		media := *v.Media
-		v.Media = &media
-	}
-	if v.Club != nil {
-		club := *v.Club
-		v.Club = &club
-	}
+	v.Media = clonePointer(v.Media)
+	v.Club = clonePointer(v.Club)
 	return v
 }
 
 func cloneTeamBrief(v sportius.TeamBrief) sportius.TeamBrief {
-	if v.Age != nil {
-		age := *v.Age
-		if v.Age.MinAge != nil {
-			minAge := *v.Age.MinAge
-			age.MinAge = &minAge
-		}
-		if v.Age.MaxAge != nil {
-			maxAge := *v.Age.MaxAge
-			age.MaxAge = &maxAge
-		}
-		v.Age = &age
-	}
+	v.Age = cloneAge(v.Age)
 	return v
 }
 
 func cloneClubProfile(v sportius.ClubProfile) sportius.ClubProfile {
 	v.SportIDs = append([]sportius.SportID(nil), v.SportIDs...)
 	v.Location = cloneLocation(v.Location)
-	if v.Media != nil {
-		media := *v.Media
-		v.Media = &media
-	}
+	v.Media = clonePointer(v.Media)
 	return v
+}
+
+func cloneAge(v *sportius.AgeRange) *sportius.AgeRange {
+	if v == nil {
+		return nil
+	}
+	result := *v
+	result.MinAge = clonePointer(v.MinAge)
+	result.MaxAge = clonePointer(v.MaxAge)
+	return &result
 }
 
 func cloneLocation(v *sportius.LocationHint) *sportius.LocationHint {
@@ -251,10 +235,7 @@ func cloneLocation(v *sportius.LocationHint) *sportius.LocationHint {
 		return nil
 	}
 	result := *v
-	if v.Point != nil {
-		point := *v.Point
-		result.Point = &point
-	}
+	result.Point = clonePointer(v.Point)
 	return &result
 }
 
@@ -279,26 +260,18 @@ func cloneRoleIDs(v []sportius.RoleID) []sportius.RoleID {
 	return append([]sportius.RoleID(nil), v...)
 }
 
-func cloneBoolMap(v map[string]bool) map[string]bool {
-	result := make(map[string]bool, len(v))
-	for key, value := range v {
-		result[key] = value
-	}
+// cloneMap returns a writable copy, never nil: records read from storage may
+// lack a map that was empty or introduced later.
+func cloneMap[V any](v map[string]V) map[string]V {
+	result := make(map[string]V, len(v))
+	maps.Copy(result, v)
 	return result
 }
 
-func cloneStringMap(v map[string]string) map[string]string {
-	result := make(map[string]string, len(v))
-	for key, value := range v {
-		result[key] = value
+func clonePointer[T any](v *T) *T {
+	if v == nil {
+		return nil
 	}
-	return result
-}
-
-func cloneUint64Map(v map[string]uint64) map[string]uint64 {
-	result := make(map[string]uint64, len(v))
-	for key, value := range v {
-		result[key] = value
-	}
-	return result
+	result := *v
+	return &result
 }

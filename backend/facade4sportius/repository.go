@@ -22,6 +22,8 @@ type PersonalProfileRef struct {
 	UserID  string
 }
 
+// RepositoryReader returns copies made by the models4sportius clone helpers:
+// callers may modify them freely and rely on every map being non-nil.
 type RepositoryReader interface {
 	GetPersonalProfile(ref PersonalProfileRef) (models4sportius.PersonalProfileRecord, bool)
 	GetTeam(spaceID string) (models4sportius.TeamRecord, bool)

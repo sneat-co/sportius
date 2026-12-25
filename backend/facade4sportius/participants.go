@@ -2,7 +2,7 @@ package facade4sportius
 
 import (
 	"context"
-	"sort"
+	"slices"
 	"strings"
 
 	sportius "github.com/sneat-co/sneat-ext-contracts/sportius"
@@ -70,34 +70,15 @@ func (s *Service) addTeamParticipant(
 		return team.Participants[contactID], nil
 	}
 
-	contactID, err := s.core.CreateContact(ctx, CreateContactInput{
+	participant, err := s.createParticipant(ctx, CreateContactInput{
 		RequestID:   idempotencyKey,
 		SpaceID:     spaceID,
 		DisplayName: displayName,
 		UserID:      strings.TrimSpace(userID),
 		ActorUserID: actorUserID,
-	})
+	}, idempotencyKey+":member", roles, false)
 	if err != nil {
-		return sportius.Participant{}, coreFailure("sportius.error.contact_create", err)
-	}
-	if strings.TrimSpace(contactID) == "" {
-		return sportius.Participant{}, notFound("contactID", ErrNotFound)
-	}
-	if err = s.core.EnsureSpaceMember(ctx, EnsureSpaceMemberInput{
-		RequestID:   idempotencyKey + ":member",
-		SpaceID:     spaceID,
-		UserID:      strings.TrimSpace(userID),
-		ContactID:   contactID,
-		ActorUserID: actorUserID,
-	}); err != nil {
-		return sportius.Participant{}, coreFailure("sportius.error.member_add", err)
-	}
-	participant := sportius.Participant{
-		ContactID:   contactID,
-		UserID:      strings.TrimSpace(userID),
-		DisplayName: displayName,
-		RoleIDs:     roles,
-		SpaceMember: true,
+		return sportius.Participant{}, err
 	}
 	if err = s.repository.Update(ctx, func(writer RepositoryWriter) error {
 		stored, ok := writer.GetTeam(spaceID)
@@ -111,11 +92,8 @@ func (s *Service) addTeamParticipant(
 			participant = stored.Participants[existingID]
 			return nil
 		}
-		if stored.ParticipantRequestFingerprints == nil {
-			stored.ParticipantRequestFingerprints = make(map[string]string)
-		}
-		stored.Participants[contactID] = participant
-		stored.ParticipantRequests[idempotencyKey] = contactID
+		putParticipant(stored.Participants, &participant, roles)
+		stored.ParticipantRequests[idempotencyKey] = participant.ContactID
 		stored.ParticipantRequestFingerprints[idempotencyKey] = fingerprint
 		if participant.UserID != "" {
 			stored.MemberUserRoles[participant.UserID] = mergeRoles(stored.MemberUserRoles[participant.UserID], roles)
@@ -126,6 +104,13 @@ func (s *Service) addTeamParticipant(
 		return sportius.Participant{}, mapRepositoryError(err)
 	}
 	return participant, nil
+}
+
+// putParticipant stores an added participant. When the generic contact already
+// takes part, the granted roles extend the ones it holds.
+func putParticipant(participants map[string]sportius.Participant, participant *sportius.Participant, granted []sportius.RoleID) {
+	participant.RoleIDs = mergeRoles(participants[participant.ContactID].RoleIDs, granted)
+	participants[participant.ContactID] = *participant
 }
 
 func (s *Service) AddClubStaff(ctx context.Context, actorUserID, spaceID string, request sportius.AddStaffRequest) (sportius.Participant, error) {
@@ -165,22 +150,12 @@ func (s *Service) AddClubStaff(ctx context.Context, actorUserID, spaceID string,
 		}
 		return club.Participants[contactID], nil
 	}
-	contactID, err := s.core.CreateContact(ctx, CreateContactInput{
+	participant, err := s.createParticipant(ctx, CreateContactInput{
 		RequestID: key, SpaceID: spaceID, DisplayName: displayName,
 		UserID: strings.TrimSpace(request.UserID), ActorUserID: actorUserID,
-	})
+	}, key+":member", roles, false)
 	if err != nil {
-		return sportius.Participant{}, coreFailure("sportius.error.contact_create", err)
-	}
-	if err = s.core.EnsureSpaceMember(ctx, EnsureSpaceMemberInput{
-		RequestID: key + ":member", SpaceID: spaceID, UserID: strings.TrimSpace(request.UserID),
-		ContactID: contactID, ActorUserID: actorUserID,
-	}); err != nil {
-		return sportius.Participant{}, coreFailure("sportius.error.member_add", err)
-	}
-	participant := sportius.Participant{
-		ContactID: contactID, UserID: strings.TrimSpace(request.UserID), DisplayName: displayName,
-		RoleIDs: roles, SpaceMember: true,
+		return sportius.Participant{}, err
 	}
 	if err = s.repository.Update(ctx, func(writer RepositoryWriter) error {
 		stored, ok := writer.GetClub(spaceID)
@@ -194,17 +169,11 @@ func (s *Service) AddClubStaff(ctx context.Context, actorUserID, spaceID string,
 			participant = stored.Participants[existingID]
 			return nil
 		}
-		stored.Participants[contactID] = participant
+		putParticipant(stored.Participants, &participant, roles)
 		if participant.UserID != "" {
 			stored.MemberRoles[participant.UserID] = mergeRoles(stored.MemberRoles[participant.UserID], roles)
 		}
-		if stored.ParticipantRequests == nil {
-			stored.ParticipantRequests = make(map[string]string)
-		}
-		if stored.ParticipantRequestFingerprints == nil {
-			stored.ParticipantRequestFingerprints = make(map[string]string)
-		}
-		stored.ParticipantRequests[key] = contactID
+		stored.ParticipantRequests[key] = participant.ContactID
 		stored.ParticipantRequestFingerprints[key] = fingerprint
 		writer.PutClub(stored)
 		return nil
@@ -251,13 +220,8 @@ func (s *Service) ListTeamGuardians(ctx context.Context, actorUserID, spaceID st
 			DisplayName: participant.DisplayName,
 		})
 	}
-	sort.Slice(guardians, func(i, j int) bool {
-		left := strings.ToLower(guardians[i].DisplayName)
-		right := strings.ToLower(guardians[j].DisplayName)
-		if left == right {
-			return guardians[i].ContactID < guardians[j].ContactID
-		}
-		return left < right
+	sortByName(guardians, func(guardian sportius.ContactBrief) (string, string) {
+		return strings.ToLower(guardian.DisplayName), guardian.ContactID
 	})
 	return guardians, nil
 }
@@ -356,13 +320,13 @@ func (s *Service) LinkGuardian(
 		}
 		stored.Participants[guardianID] = guardian
 		stored.GuardianRequests[idempotencyKey] = guardianID
-		if stored.GuardianRequestFingerprints == nil {
-			stored.GuardianRequestFingerprints = make(map[string]string)
-		}
 		stored.GuardianRequestFingerprints[idempotencyKey] = fingerprint
-		stored.GuardianLinks[playerContactID] = append(stored.GuardianLinks[playerContactID], models4sportius.GuardianLink{
+		link := models4sportius.GuardianLink{
 			PlayerContactID: playerContactID, GuardianContactID: guardianID, RelationshipRoleID: relationshipRole,
-		})
+		}
+		if !slices.Contains(stored.GuardianLinks[playerContactID], link) {
+			stored.GuardianLinks[playerContactID] = append(stored.GuardianLinks[playerContactID], link)
+		}
 		writer.PutTeam(stored)
 		team = stored
 		return nil
@@ -427,9 +391,6 @@ func (s *Service) SetParticipantRoles(
 			if participant.UserID != "" {
 				team.MemberUserRoles[participant.UserID] = roles
 			}
-			if team.RoleRequestFingerprints == nil {
-				team.RoleRequestFingerprints = make(map[string]string)
-			}
 			team.RoleRequestFingerprints[requestKey] = fingerprint
 			writer.PutTeam(team)
 			return nil
@@ -474,9 +435,6 @@ func (s *Service) SetParticipantRoles(
 			club.Participants[contactID] = participant
 			if participant.UserID != "" {
 				club.MemberRoles[participant.UserID] = roles
-			}
-			if club.RoleRequestFingerprints == nil {
-				club.RoleRequestFingerprints = make(map[string]string)
 			}
 			club.RoleRequestFingerprints[requestKey] = fingerprint
 			writer.PutClub(club)

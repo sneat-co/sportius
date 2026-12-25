@@ -44,20 +44,14 @@ func NewDalgoRepository(db dal.DB) *DalgoRepository {
 func (r *DalgoRepository) View(ctx context.Context, fn func(RepositoryReader) error) error {
 	return mapRepositoryError(r.db.RunReadonlyTransaction(ctx, func(ctx context.Context, tx dal.ReadTransaction) error {
 		reader := &dalgoRepositoryTx{ctx: ctx, reader: tx}
-		if err := fn(reader); err != nil {
-			return err
-		}
-		return reader.err
+		return reader.outcome(fn(reader))
 	}))
 }
 
 func (r *DalgoRepository) Update(ctx context.Context, fn func(RepositoryWriter) error) error {
 	return mapRepositoryError(r.db.RunReadwriteTransaction(ctx, func(ctx context.Context, tx dal.ReadwriteTransaction) error {
 		writer := &dalgoRepositoryTx{ctx: ctx, reader: tx, writer: tx}
-		if err := fn(writer); err != nil {
-			return err
-		}
-		return writer.err
+		return writer.outcome(fn(writer))
 	}))
 }
 
@@ -73,6 +67,17 @@ type dalgoRepositoryTx struct {
 	reader dal.ReadSession
 	writer dal.ReadwriteSession
 	err    error
+}
+
+// outcome prefers a storage failure over the callback's own error: after a
+// failed read the callback only sees a missing record, so reporting its "not
+// found" would hide the failure and stop the database retrying a contended
+// transaction.
+func (tx *dalgoRepositoryTx) outcome(callbackErr error) error {
+	if tx.err != nil {
+		return tx.err
+	}
+	return callbackErr
 }
 
 func (tx *dalgoRepositoryTx) GetPersonalProfile(ref PersonalProfileRef) (models4sportius.PersonalProfileRecord, bool) {
@@ -128,7 +133,7 @@ func (tx *dalgoRepositoryTx) FindTeamSearchRecords(filter TeamSearchFilter) []mo
 	qb := dal.From(extensionCollectionRef(teamsIndexCollection)).NewQuery().
 		WhereField("nameKey", dal.Equal, filter.NameKey)
 	if filter.SportID != "" {
-		qb = qb.WhereField("sportID", dal.Equal, filter.SportID)
+		qb = qb.WhereField("sportID", dal.Equal, string(filter.SportID))
 	}
 	if filter.LocalityKey != "" {
 		qb = qb.WhereField("localityKey", dal.Equal, filter.LocalityKey)
@@ -216,6 +221,8 @@ func (tx *dalgoRepositoryTx) FindInvitationByRequest(actorUserID, requestID stri
 		return models4sportius.InvitationRecord{}, false
 	}
 	q := dal.From(extensionCollectionRef(invitationsCollection)).NewQuery().
+		WhereField("createdBy", dal.Equal, actorUserID).
+		WhereField("requestID", dal.Equal, requestID).
 		SelectIntoRecord(func() dalrecord.Record {
 			return dalrecord.NewRecordWithIncompleteKey(invitationsCollection, reflect.String, new(models4sportius.InvitationRecord))
 		})
@@ -225,10 +232,7 @@ func (tx *dalgoRepositoryTx) FindInvitationByRequest(actorUserID, requestID stri
 		return models4sportius.InvitationRecord{}, false
 	}
 	for _, record := range records {
-		value := record.Data().(*models4sportius.InvitationRecord)
-		if value.CreatedBy == actorUserID && value.RequestID == requestID {
-			return models4sportius.CloneInvitationRecord(*value), true
-		}
+		return models4sportius.CloneInvitationRecord(*record.Data().(*models4sportius.InvitationRecord)), true
 	}
 	return models4sportius.InvitationRecord{}, false
 }

@@ -3,6 +3,7 @@ package facade4sportius
 import (
 	"context"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -118,22 +119,12 @@ func buildTeamView(
 }
 
 func participantIsStaff(participant sportius.Participant) bool {
-	for _, role := range participant.RoleIDs {
-		definition, ok := roleDefinition(role)
-		if ok && definition.ImpliesStaff {
-			return true
-		}
-	}
-	return false
+	return rolesIncludeStaff(participant.RoleIDs)
 }
 
 func sortParticipants(values []sportius.Participant) {
-	sort.Slice(values, func(i, j int) bool {
-		left, right := normaliseName(values[i].DisplayName), normaliseName(values[j].DisplayName)
-		if left == right {
-			return values[i].ContactID < values[j].ContactID
-		}
-		return left < right
+	sortByName(values, func(participant sportius.Participant) (string, string) {
+		return normaliseName(participant.DisplayName), participant.ContactID
 	})
 }
 
@@ -279,16 +270,18 @@ func (s *Service) clubView(ctx context.Context, actorUserID, spaceID string) (sp
 		if !ok {
 			return ErrNotFound
 		}
-		stored.TeamSpaceIDs = make(map[string]bool, len(authoritativeIDs))
 		nextRosterPolicy := make(map[string]bool, len(authoritativeIDs))
 		for teamID := range authoritativeIDs {
-			stored.TeamSpaceIDs[teamID] = true
 			if stored.ClubManagerRosterTeamIDs[teamID] {
 				nextRosterPolicy[teamID] = true
 			}
 		}
-		stored.ClubManagerRosterTeamIDs = nextRosterPolicy
-		writer.PutClub(stored)
+		if !maps.Equal(stored.TeamSpaceIDs, authoritativeIDs) ||
+			!maps.Equal(stored.ClubManagerRosterTeamIDs, nextRosterPolicy) {
+			stored.TeamSpaceIDs = authoritativeIDs
+			stored.ClubManagerRosterTeamIDs = nextRosterPolicy
+			writer.PutClub(stored)
+		}
 		club = stored
 		return nil
 	}); err != nil {
@@ -470,13 +463,25 @@ func (s *Service) createUserParticipant(
 	if displayName == "" {
 		displayName = userID
 	}
-	contactID, err := s.core.CreateContact(ctx, CreateContactInput{
+	return s.createParticipant(ctx, CreateContactInput{
 		RequestID:   requestID + ":contact",
 		SpaceID:     spaceID,
 		DisplayName: displayName,
 		UserID:      userID,
 		ActorUserID: userID,
-	})
+	}, requestID+":member", roles, owner)
+}
+
+// createParticipant creates the generic contact and Space membership behind a
+// Sportius participant. Both writes are idempotent on their request IDs.
+func (s *Service) createParticipant(
+	ctx context.Context,
+	contact CreateContactInput,
+	memberRequestID string,
+	roles []sportius.RoleID,
+	owner bool,
+) (sportius.Participant, error) {
+	contactID, err := s.core.CreateContact(ctx, contact)
 	if err != nil {
 		return sportius.Participant{}, coreFailure("sportius.error.contact_create", err)
 	}
@@ -484,19 +489,19 @@ func (s *Service) createUserParticipant(
 		return sportius.Participant{}, notFound("contactID", ErrNotFound)
 	}
 	if err = s.core.EnsureSpaceMember(ctx, EnsureSpaceMemberInput{
-		RequestID:   requestID + ":member",
-		SpaceID:     spaceID,
-		UserID:      userID,
+		RequestID:   memberRequestID,
+		SpaceID:     contact.SpaceID,
+		UserID:      contact.UserID,
 		ContactID:   contactID,
 		Owner:       owner,
-		ActorUserID: userID,
+		ActorUserID: contact.ActorUserID,
 	}); err != nil {
 		return sportius.Participant{}, coreFailure("sportius.error.member_add", err)
 	}
 	return sportius.Participant{
 		ContactID:   contactID,
-		UserID:      userID,
-		DisplayName: displayName,
+		UserID:      contact.UserID,
+		DisplayName: contact.DisplayName,
 		RoleIDs:     append([]sportius.RoleID(nil), roles...),
 		SpaceMember: true,
 	}, nil

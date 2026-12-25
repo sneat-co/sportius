@@ -17,7 +17,6 @@ type MemoryRepository struct {
 
 type memoryState struct {
 	profiles              map[string]models4sportius.PersonalProfileRecord
-	legacyProfiles        map[string]models4sportius.PersonalProfileRecord
 	teams                 map[string]models4sportius.TeamRecord
 	teamSearchRecords     map[string]models4sportius.TeamSearchRecord
 	clubs                 map[string]models4sportius.ClubRecord
@@ -37,7 +36,6 @@ func NewMemoryRepository() *MemoryRepository {
 func newMemoryState() memoryState {
 	return memoryState{
 		profiles:              make(map[string]models4sportius.PersonalProfileRecord),
-		legacyProfiles:        make(map[string]models4sportius.PersonalProfileRecord),
 		teams:                 make(map[string]models4sportius.TeamRecord),
 		teamSearchRecords:     make(map[string]models4sportius.TeamSearchRecord),
 		clubs:                 make(map[string]models4sportius.ClubRecord),
@@ -75,9 +73,6 @@ func (r *MemoryRepository) Update(ctx context.Context, fn func(RepositoryWriter)
 
 func (tx memoryTx) GetPersonalProfile(ref PersonalProfileRef) (models4sportius.PersonalProfileRecord, bool) {
 	if value, ok := tx.state.profiles[ref.SpaceID]; ok {
-		return models4sportius.ClonePersonalProfileRecord(value), true
-	}
-	if value, ok := tx.state.legacyProfiles[ref.UserID]; ok {
 		return models4sportius.ClonePersonalProfileRecord(value), true
 	}
 	return models4sportius.PersonalProfileRecord{}, false
@@ -181,9 +176,6 @@ func cloneMemoryState(state memoryState) memoryState {
 	next := newMemoryState()
 	for id, value := range state.profiles {
 		next.profiles[id] = models4sportius.ClonePersonalProfileRecord(value)
-	}
-	for id, value := range state.legacyProfiles {
-		next.legacyProfiles[id] = models4sportius.ClonePersonalProfileRecord(value)
 	}
 	for id, value := range state.teams {
 		next.teams[id] = models4sportius.CloneTeamRecord(value)

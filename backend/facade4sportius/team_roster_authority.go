@@ -2,6 +2,8 @@ package facade4sportius
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 
@@ -39,7 +41,10 @@ func (s *Service) ResolveTwoPlayerRoster(ctx context.Context, request sportius.T
 
 	players := make([]sportius.TwoPlayerRosterMember, 0, 2)
 	seenUsers := make(map[string]bool, 2)
-	for _, participant := range team.Participants {
+	// Walk contacts in a stable order: a user can hold several player contacts,
+	// and which one represents them must not change between snapshots.
+	for _, contactID := range slices.Sorted(maps.Keys(team.Participants)) {
+		participant := team.Participants[contactID]
 		userID := strings.TrimSpace(participant.UserID)
 		if !participant.SpaceMember || !hasRole(participant.RoleIDs, sportius.RolePlayer) || userID == "" {
 			continue
@@ -55,12 +60,7 @@ func (s *Service) ResolveTwoPlayerRoster(ctx context.Context, request sportius.T
 	if len(players) != 2 {
 		return sportius.TwoPlayerRosterSnapshot{}, conflictf("team must have exactly two current authenticated player members")
 	}
-	sort.Slice(players, func(i, j int) bool {
-		if players[i].UserID == players[j].UserID {
-			return players[i].ContactID < players[j].ContactID
-		}
-		return players[i].UserID < players[j].UserID
-	})
+	sort.Slice(players, func(i, j int) bool { return players[i].UserID < players[j].UserID })
 	snapshot := sportius.TwoPlayerRosterSnapshot{
 		SchemaVersion: sportius.TwoPlayerRosterSchemaVersion,
 		TeamSpaceID:   spaceID,
@@ -74,10 +74,5 @@ func (s *Service) ResolveTwoPlayerRoster(ctx context.Context, request sportius.T
 	if expected := strings.TrimSpace(request.ExpectedVersion); expected != "" && expected != snapshot.Version {
 		return sportius.TwoPlayerRosterSnapshot{}, conflictf("team roster changed since acceptance")
 	}
-	return cloneTwoPlayerRosterSnapshot(snapshot), nil
-}
-
-func cloneTwoPlayerRosterSnapshot(snapshot sportius.TwoPlayerRosterSnapshot) sportius.TwoPlayerRosterSnapshot {
-	snapshot.Players = append([]sportius.TwoPlayerRosterMember(nil), snapshot.Players...)
-	return snapshot
+	return snapshot, nil
 }
