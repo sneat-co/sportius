@@ -29,17 +29,17 @@ func (w roleWorld) join(user, requestID string, roles ...sportius.RoleID) []spor
 	return response.RoleIDs
 }
 
-func (w roleWorld) requests() []TeamRoleRequest {
+func (w roleWorld) requests() []RoleRequest {
 	w.t.Helper()
-	requests, err := w.service.ListTeamRoleRequests(context.Background(), "owner", w.team)
+	requests, err := w.service.ListRoleRequests(context.Background(), "owner", sportius.SpaceKindTeam, w.team)
 	if err != nil {
 		w.t.Fatal(err)
 	}
 	return requests
 }
 
-func (w roleWorld) decide(actor string, request TeamRoleRequest, approve bool) error {
-	return ran(w.service.DecideTeamRoleRequest(context.Background(), actor, w.team, TeamRoleRequestDecision{
+func (w roleWorld) decide(actor string, request RoleRequest, approve bool) error {
+	return ran(w.service.DecideRoleRequest(context.Background(), actor, sportius.SpaceKindTeam, w.team, RoleRequestDecision{
 		ContactID: request.ContactID, RoleIDs: request.RoleIDs, Approve: approve,
 	}))
 }
@@ -180,12 +180,12 @@ func TestInvalidRoleDecisions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	decision := func(contactID string, roles ...sportius.RoleID) TeamRoleRequest {
-		return TeamRoleRequest{ContactID: contactID, RoleIDs: roles}
+	decision := func(contactID string, roles ...sportius.RoleID) RoleRequest {
+		return RoleRequest{ContactID: contactID, RoleIDs: roles}
 	}
 	for name, tc := range map[string]struct {
 		actor   string
-		request TeamRoleRequest
+		request RoleRequest
 		want    error
 	}{
 		"no actor":        {"", request, ErrInvalid},
@@ -200,10 +200,10 @@ func TestInvalidRoleDecisions(t *testing.T) {
 			}
 		})
 	}
-	if _, err = w.service.ListTeamRoleRequests(context.Background(), "outsider", w.team); !errors.Is(err, ErrForbidden) {
+	if _, err = w.service.ListRoleRequests(context.Background(), "outsider", sportius.SpaceKindTeam, w.team); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("outsider listed requests: %v", err)
 	}
-	if _, err = w.service.ListTeamRoleRequests(context.Background(), "owner", "absent"); !errors.Is(err, ErrNotFound) {
+	if _, err = w.service.ListRoleRequests(context.Background(), "owner", sportius.SpaceKindTeam, "absent"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("requests of an unknown team: %v", err)
 	}
 	w.core.spaceMembers[w.team]["member"] = false
@@ -238,12 +238,67 @@ func TestDecisionIsRefusedWhenItsTargetChanges(t *testing.T) {
 			}}
 			core.before = calls.next
 			service := NewService(steppedRepository{Repository: repository, steps: calls}, core)
-			_, err := service.DecideTeamRoleRequest(context.Background(), "owner", worldApprovalTeam, TeamRoleRequestDecision{
+			_, err := service.DecideRoleRequest(context.Background(), "owner", sportius.SpaceKindTeam, worldApprovalTeam, RoleRequestDecision{
 				ContactID: worldAsker, RoleIDs: roleIDs(sportius.RoleCoach), Approve: true,
 			})
 			if !errors.Is(err, ErrNotFound) {
 				t.Fatalf("error = %v (steps %v)", err, calls.calls)
 			}
 		})
+	}
+}
+
+func TestInvitedClubStaffRolesNeedApproval(t *testing.T) {
+	fixture := newServiceFixture()
+	ctx := context.Background()
+	club := createClub(t, fixture, "owner", "create", "Club").Profile.SpaceID
+	invitation, err := fixture.service.CreateInvitation(ctx, "owner", sportius.CreateInvitationRequest{
+		RequestID: "invite", SpaceID: club, Kind: sportius.SpaceKindClub, InviteeDisplayName: "Morgan",
+		SuggestedRoleIDs: roleIDs(sportius.RoleSecretary),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := fixture.service.AcceptInvitation(ctx, "member", invitation.InvitationID, sportius.AcceptInvitationRequest{
+		RequestID: "accept", ClaimToken: fixture.core.claimToken(invitation.InvitationID),
+		RoleIDs: roleIDs(sportius.RoleVolunteer, sportius.RoleSecretary, sportius.RolePresident),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireRoles(t, accepted.RoleIDs, sportius.RoleVolunteer, sportius.RoleSecretary)
+
+	requests, err := fixture.service.ListRoleRequests(ctx, "owner", sportius.SpaceKindClub, club)
+	if err != nil || len(requests) != 1 || requests[0].UserID != "member" {
+		t.Fatalf("requests = %+v, %v", requests, err)
+	}
+	requireRoles(t, requests[0].RoleIDs, sportius.RolePresident)
+	decision := RoleRequestDecision{ContactID: requests[0].ContactID, RoleIDs: requests[0].RoleIDs, Approve: true}
+	if _, err = fixture.service.DecideRoleRequest(ctx, "member", sportius.SpaceKindClub, club, decision); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("own approval: %v", err)
+	}
+	participant, err := fixture.service.DecideRoleRequest(ctx, "owner", sportius.SpaceKindClub, club, decision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireRoles(t, participant.RoleIDs, sportius.RoleVolunteer, sportius.RoleSecretary, sportius.RolePresident)
+	stored, err := fixture.service.getClubRecord(ctx, club)
+	if err != nil {
+		t.Fatal(err)
+	}
+	requireRoles(t, stored.MemberRoles["member"], participant.RoleIDs...)
+	if len(stored.RequestedRoles) != 0 {
+		t.Fatalf("requests after approval = %v", stored.RequestedRoles)
+	}
+}
+
+func TestRoleRequestsOfAnUnknownKindOfSpace(t *testing.T) {
+	w := newRoleWorld(t)
+	ctx := context.Background()
+	if _, err := w.service.ListRoleRequests(ctx, "owner", "league", w.team); !errors.Is(err, ErrInvalid) {
+		t.Errorf("list: %v", err)
+	}
+	if _, err := w.service.DecideRoleRequest(ctx, "owner", "league", w.team, RoleRequestDecision{}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("decide: %v", err)
 	}
 }

@@ -101,6 +101,8 @@ type ClubRecord struct {
 	UpdateRequestVersions          map[string]uint64               `firestore:"updateRequestVersions" json:"updateRequestVersions"`
 	TeamSpaceIDs                   map[string]bool                 `firestore:"teamSpaceIDs" json:"teamSpaceIDs"`
 	ClubManagerRosterTeamIDs       map[string]bool                 `firestore:"clubManagerRosterTeamIDs" json:"clubManagerRosterTeamIDs"`
+	// RequestedRoles is the same as in TeamRecord.
+	RequestedRoles map[string][]sportius.RoleID `firestore:"requestedRoles" json:"requestedRoles"`
 }
 
 // InvitationRecord carries Sportius role suggestions while the actual invite
@@ -195,6 +197,7 @@ func CloneClubRecord(v ClubRecord) ClubRecord {
 		UpdateRequestVersions:          cloneMap(v.UpdateRequestVersions),
 		TeamSpaceIDs:                   cloneMap(v.TeamSpaceIDs),
 		ClubManagerRosterTeamIDs:       cloneMap(v.ClubManagerRosterTeamIDs),
+		RequestedRoles:                 cloneRoleMap(v.RequestedRoles),
 	}
 }
 

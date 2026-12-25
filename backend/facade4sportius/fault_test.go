@@ -242,7 +242,7 @@ func commandCases() map[string]commandCase {
 	}
 	decide := func(approve bool) command {
 		return func(ctx context.Context, s *Service) error {
-			return ran(s.DecideTeamRoleRequest(ctx, "owner", worldApprovalTeam, TeamRoleRequestDecision{
+			return ran(s.DecideRoleRequest(ctx, "owner", sportius.SpaceKindTeam, worldApprovalTeam, RoleRequestDecision{
 				ContactID: worldAsker, RoleIDs: roleIDs(sportius.RoleCoach), Approve: approve,
 			}))
 		}
@@ -254,10 +254,15 @@ func commandCases() map[string]commandCase {
 				RequestID: "new", InvitationID: worldTeamInvitation, ClaimToken: "token-1", RoleIDs: roleIDs(sportius.RoleCoach),
 			}))
 		}},
+		"AcceptClubInvitationAsStaff": {run: func(ctx context.Context, s *Service) error {
+			return ran(s.AcceptInvitation(ctx, "member", worldClubInvitation, sportius.AcceptInvitationRequest{
+				RequestID: "new", ClaimToken: "token-2", RoleIDs: roleIDs(sportius.RolePresident),
+			}))
+		}},
 		"ApproveRole": {run: decide(true)},
 		"RejectRole":  {run: decide(false)},
 		"ListRoleRequests": {run: func(ctx context.Context, s *Service) error {
-			return ran(s.ListTeamRoleRequests(ctx, "owner", worldApprovalTeam))
+			return ran(s.ListRoleRequests(ctx, "owner", sportius.SpaceKindTeam, worldApprovalTeam))
 		}},
 		"CreateTeam":                  {run: createTeamCommand("New Team"), conflicting: createTeamCommand("Other Team"), creates: true},
 		"CreateClub":                  {run: createClubCommand("New Club"), conflicting: createClubCommand("Other Club"), creates: true},

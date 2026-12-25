@@ -180,12 +180,7 @@ func (s *Service) acceptTeamInvitation(
 		if !ok {
 			return nil, ErrNotFound
 		}
-		held := mergeRoles(invitation.Invitation.SuggestedRoleIDs, team.Participants[participant.ContactID].RoleIDs)
-		held = mergeRoles(held, team.MemberUserRoles[actorUserID])
-		claimed := participant
-		var needApproval []sportius.RoleID
-		claimed.RoleIDs, needApproval = splitChosenRoles(participant.RoleIDs, held)
-		requestRoles(&team, actorUserID, needApproval)
+		claimed := claimRoles(invitation.Invitation, participant, team.Participants, team.MemberUserRoles, team.RequestedRoles)
 		participant := reconcileClaimedParticipant(team.Participants, claimed, func(oldContactID string) {
 			remapTeamContactReferences(&team, oldContactID, participant.ContactID)
 		})
@@ -209,7 +204,8 @@ func (s *Service) acceptClubInvitation(
 		if !ok {
 			return nil, ErrNotFound
 		}
-		participant := reconcileClaimedParticipant(club.Participants, participant, func(oldContactID string) {
+		claimed := claimRoles(invitation.Invitation, participant, club.Participants, club.MemberRoles, club.RequestedRoles)
+		participant := reconcileClaimedParticipant(club.Participants, claimed, func(oldContactID string) {
 			remapStringValues(club.ParticipantRequests, oldContactID, participant.ContactID)
 		})
 		club.Participants[participant.ContactID] = participant

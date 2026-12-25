@@ -559,7 +559,7 @@ func applyTeamProfilePatch(profile *sportius.TeamProfile, patch teamProfilePatch
 
 // JoinTeam adds the actor to a team, or adds roles to an existing member. Roles
 // that nobody may give themselves are not in the response: they wait for another
-// member, see DecideTeamRoleRequest.
+// member, see DecideRoleRequest.
 func (s *Service) JoinTeam(ctx context.Context, actorUserID, spaceID string, request sportius.JoinTeamRequest) (sportius.JoinTeamResponse, error) {
 	if err := validateActor(actorUserID); err != nil {
 		return sportius.JoinTeamResponse{}, err
@@ -856,6 +856,7 @@ func (s *Service) CreateClub(ctx context.Context, actorUserID string, request sp
 		UpdateRequestVersions:          make(map[string]uint64),
 		TeamSpaceIDs:                   make(map[string]bool),
 		ClubManagerRosterTeamIDs:       make(map[string]bool),
+		RequestedRoles:                 make(map[string][]sportius.RoleID),
 	}
 	if err = s.repository.Update(ctx, func(writer RepositoryWriter) error {
 		for _, club := range writer.ListClubs() {

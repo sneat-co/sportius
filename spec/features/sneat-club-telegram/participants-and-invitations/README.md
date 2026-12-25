@@ -50,8 +50,9 @@ claims that same contact and its space membership; Sportius stores optional
 suggested participant roles separately.
 
 Invitees may accept, remove or add Sportius roles (including none). Suggested roles
-are granted by the inviter; a team role that the invitee adds beyond those follows
-the self-assignment and approval rule for joining a team. Acceptance MUST
+are granted by the inviter; a team or club role that the invitee adds beyond those
+follows the self-assignment and approval rule for joining a team, with another
+member of the same team or club approving it. Acceptance MUST
 apply those roles to the contact claimed by Invitus and MUST NOT create a second
 contact. Invalid or expired invitations create neither membership nor Sportius
 participant projections. Inspection and acceptance MUST validate the opaque

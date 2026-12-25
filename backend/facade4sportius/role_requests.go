@@ -9,46 +9,48 @@ import (
 	"github.com/sneat-co/sportius/backend/models4sportius"
 )
 
-// selfAssignableTeamRoles are the roles a person may give themselves. Any other
-// role says something about the team's organisation, so another member has to
-// confirm it.
-var selfAssignableTeamRoles = []sportius.RoleID{
+// selfAssignableRoles are the roles a person may give themselves. Any other
+// role says something about how the team or club is run, so another member has
+// to confirm it. Some are not in the catalog for both kinds of space.
+var selfAssignableRoles = []sportius.RoleID{
 	sportius.RolePlayer,
 	sportius.RoleParentGuardian,
 	sportius.RoleSupporter,
 	sportius.RoleVolunteer,
 }
 
-// TeamRoleRequest is a member's request for roles that they may not give
+// RoleRequest is a member's request for roles that they may not give
 // themselves.
-type TeamRoleRequest struct {
+type RoleRequest struct {
 	ContactID   string            `json:"contactID"`
 	UserID      string            `json:"userID"`
 	DisplayName string            `json:"displayName"`
 	RoleIDs     []sportius.RoleID `json:"roleIDs"`
 }
 
-// TeamRoleRequestDecision approves or rejects one member's request. RoleIDs are
+// RoleRequestDecision approves or rejects one member's request. RoleIDs are
 // the roles the deciding member was shown: if the request has changed since, the
 // decision is refused rather than applied to roles that they did not see.
-type TeamRoleRequestDecision struct {
+type RoleRequestDecision struct {
 	ContactID string            `json:"contactID"`
 	RoleIDs   []sportius.RoleID `json:"roleIDs"`
 	Approve   bool              `json:"approve"`
 }
 
-// ListTeamRoleRequests returns the undecided role requests of a team to its
+// ListRoleRequests returns the undecided role requests of a team or club to its
 // members, ordered by contact ID.
-func (s *Service) ListTeamRoleRequests(ctx context.Context, actorUserID, spaceID string) ([]TeamRoleRequest, error) {
-	team, err := s.memberTeam(ctx, actorUserID, spaceID)
+func (s *Service) ListRoleRequests(
+	ctx context.Context, actorUserID string, kind sportius.SpaceKind, spaceID string,
+) ([]RoleRequest, error) {
+	space, err := s.memberRoleSpace(ctx, actorUserID, kind, spaceID)
 	if err != nil {
 		return nil, err
 	}
-	result := make([]TeamRoleRequest, 0, len(team.RequestedRoles))
-	for _, contactID := range slices.Sorted(maps.Keys(team.Participants)) {
-		participant := team.Participants[contactID]
-		if roles := undecidedRoles(team, participant); len(roles) > 0 {
-			result = append(result, TeamRoleRequest{
+	result := make([]RoleRequest, 0, len(space.requestedRoles))
+	for _, contactID := range slices.Sorted(maps.Keys(space.participants)) {
+		participant := space.participants[contactID]
+		if roles := space.undecidedRoles(participant); len(roles) > 0 {
+			result = append(result, RoleRequest{
 				ContactID: contactID, UserID: participant.UserID, DisplayName: participant.DisplayName, RoleIDs: roles,
 			})
 		}
@@ -56,24 +58,28 @@ func (s *Service) ListTeamRoleRequests(ctx context.Context, actorUserID, spaceID
 	return result, nil
 }
 
-// DecideTeamRoleRequest approves or rejects the roles a member asked for. Any
-// member of the team may decide, except the one who asked. Repeating a decision
-// changes nothing.
-func (s *Service) DecideTeamRoleRequest(
-	ctx context.Context, actorUserID, spaceID string, decision TeamRoleRequestDecision,
+// DecideRoleRequest approves or rejects the roles a member asked for. Any member
+// of the same team or club may decide, except the one who asked. Repeating a
+// decision changes nothing.
+func (s *Service) DecideRoleRequest(
+	ctx context.Context, actorUserID string, kind sportius.SpaceKind, spaceID string, decision RoleRequestDecision,
 ) (sportius.Participant, error) {
-	roles, err := validateRoles(decision.RoleIDs, sportius.RoleScopeTeam)
+	scope, err := roleScopeForKind(kind)
+	if err != nil {
+		return sportius.Participant{}, err
+	}
+	roles, err := validateRoles(decision.RoleIDs, scope)
 	if err != nil {
 		return sportius.Participant{}, err
 	}
 	if len(roles) == 0 {
 		return sportius.Participant{}, invalidField("roleIDs", "the decided roles are required")
 	}
-	team, err := s.memberTeam(ctx, actorUserID, spaceID)
+	space, err := s.memberRoleSpace(ctx, actorUserID, kind, spaceID)
 	if err != nil {
 		return sportius.Participant{}, err
 	}
-	requester, ok := team.Participants[decision.ContactID]
+	requester, ok := space.participants[decision.ContactID]
 	if !ok || requester.UserID == "" {
 		return sportius.Participant{}, notFound("contactID", ErrNotFound)
 	}
@@ -89,15 +95,15 @@ func (s *Service) DecideTeamRoleRequest(
 	}
 	var participant sportius.Participant
 	err = s.repository.Update(ctx, func(writer RepositoryWriter) error {
-		stored, ok := writer.GetTeam(spaceID)
+		stored, ok := getRoleSpace(writer, kind, spaceID)
 		if !ok {
 			return ErrNotFound
 		}
 		// The contact must still belong to the user checked above.
-		if participant, ok = stored.Participants[decision.ContactID]; !ok || participant.UserID != requester.UserID {
+		if participant, ok = stored.participants[decision.ContactID]; !ok || participant.UserID != requester.UserID {
 			return ErrNotFound
 		}
-		undecided := undecidedRoles(stored, participant)
+		undecided := stored.undecidedRoles(participant)
 		if len(undecided) == 0 {
 			_, missing := splitChosenRoles(roles, participant.RoleIDs)
 			if decision.Approve && len(missing) > 0 {
@@ -110,11 +116,11 @@ func (s *Service) DecideTeamRoleRequest(
 		}
 		if decision.Approve {
 			participant.RoleIDs = mergeRoles(participant.RoleIDs, roles)
-			stored.Participants[participant.ContactID] = participant
-			stored.MemberUserRoles[participant.UserID] = participant.RoleIDs
+			stored.participants[participant.ContactID] = participant
+			stored.memberRoles[participant.UserID] = participant.RoleIDs
 		}
-		delete(stored.RequestedRoles, participant.UserID)
-		writer.PutTeam(stored)
+		delete(stored.requestedRoles, participant.UserID)
+		stored.save(writer)
 		return nil
 	})
 	if err != nil {
@@ -123,22 +129,61 @@ func (s *Service) DecideTeamRoleRequest(
 	return participant, nil
 }
 
-func (s *Service) memberTeam(ctx context.Context, actorUserID, spaceID string) (models4sportius.TeamRecord, error) {
-	if err := validateActor(actorUserID); err != nil {
-		return models4sportius.TeamRecord{}, err
+// roleSpace is the part of a team or club record that holds roles. Its maps are
+// those of the record that save stores.
+type roleSpace struct {
+	participants   map[string]sportius.Participant
+	memberRoles    map[string][]sportius.RoleID
+	requestedRoles map[string][]sportius.RoleID
+	save           func(RepositoryWriter)
+}
+
+func getRoleSpace(reader RepositoryReader, kind sportius.SpaceKind, spaceID string) (roleSpace, bool) {
+	if kind == sportius.SpaceKindClub {
+		club, ok := reader.GetClub(spaceID)
+		return roleSpace{
+			club.Participants, club.MemberRoles, club.RequestedRoles, func(writer RepositoryWriter) { writer.PutClub(club) },
+		}, ok
 	}
-	team, err := s.getTeamRecord(ctx, spaceID)
-	if err != nil {
-		return models4sportius.TeamRecord{}, err
+	team, ok := reader.GetTeam(spaceID)
+	return roleSpace{
+		team.Participants, team.MemberUserRoles, team.RequestedRoles, func(writer RepositoryWriter) { writer.PutTeam(team) },
+	}, ok
+}
+
+// undecidedRoles returns the roles a participant asked for and has not been
+// given in another way since.
+func (space roleSpace) undecidedRoles(participant sportius.Participant) []sportius.RoleID {
+	_, undecided := splitChosenRoles(space.requestedRoles[participant.UserID], participant.RoleIDs)
+	return undecided
+}
+
+func (s *Service) memberRoleSpace(
+	ctx context.Context, actorUserID string, kind sportius.SpaceKind, spaceID string,
+) (space roleSpace, err error) {
+	if err = validateActor(actorUserID); err != nil {
+		return space, err
+	}
+	if _, err = roleScopeForKind(kind); err != nil {
+		return space, err
+	}
+	if err = s.repository.View(ctx, func(reader RepositoryReader) error {
+		var ok bool
+		if space, ok = getRoleSpace(reader, kind, spaceID); !ok {
+			return ErrNotFound
+		}
+		return nil
+	}); err != nil {
+		return space, mapRepositoryError(err)
 	}
 	access, err := s.core.GetSpaceAccess(ctx, actorUserID, spaceID)
 	if err != nil {
-		return models4sportius.TeamRecord{}, coreFailure("sportius.error.access_check", err)
+		return space, coreFailure("sportius.error.access_check", err)
 	}
 	if !access.IsMember && !access.CanManage {
-		return models4sportius.TeamRecord{}, ErrForbidden
+		return space, ErrForbidden
 	}
-	return team, nil
+	return space, nil
 }
 
 // joinRoles returns the roles a joining user has from now on, and records a
@@ -153,7 +198,7 @@ func joinRoles(
 	}
 	allowed, needApproval := splitChosenRoles(chosen, held)
 	if team.JoinCommandFingerprints[joinKey] == "" {
-		requestRoles(team, userID, needApproval)
+		requestRoles(team.RequestedRoles, userID, needApproval)
 	}
 	return mergeRoles(held, allowed)
 }
@@ -163,7 +208,7 @@ func joinRoles(
 func splitChosenRoles(chosen, given []sportius.RoleID) (allowed, needApproval []sportius.RoleID) {
 	allowed = make([]sportius.RoleID, 0, len(chosen))
 	for _, role := range chosen {
-		if hasRole(selfAssignableTeamRoles, role) || hasRole(given, role) {
+		if hasRole(selfAssignableRoles, role) || hasRole(given, role) {
 			allowed = append(allowed, role)
 		} else {
 			needApproval = append(needApproval, role)
@@ -172,15 +217,23 @@ func splitChosenRoles(chosen, given []sportius.RoleID) (allowed, needApproval []
 	return allowed, needApproval
 }
 
-func requestRoles(team *models4sportius.TeamRecord, userID string, roles []sportius.RoleID) {
+func requestRoles(requested map[string][]sportius.RoleID, userID string, roles []sportius.RoleID) {
 	if len(roles) > 0 {
-		team.RequestedRoles[userID] = mergeRoles(team.RequestedRoles[userID], roles)
+		requested[userID] = mergeRoles(requested[userID], roles)
 	}
 }
 
-// undecidedRoles returns the roles a participant asked for and has not been
-// given in another way since.
-func undecidedRoles(team models4sportius.TeamRecord, participant sportius.Participant) []sportius.RoleID {
-	_, undecided := splitChosenRoles(team.RequestedRoles[participant.UserID], participant.RoleIDs)
-	return undecided
+// claimRoles returns the claimed participant with only the roles that the invitee
+// gets by accepting, and records a request for the others. The inviter already
+// approved the suggested ones, and the contact or the user may hold some.
+func claimRoles(
+	invitation sportius.Invitation, claimed sportius.Participant,
+	participants map[string]sportius.Participant, memberRoles, requested map[string][]sportius.RoleID,
+) sportius.Participant {
+	given := mergeRoles(invitation.SuggestedRoleIDs, participants[claimed.ContactID].RoleIDs)
+	given = mergeRoles(given, memberRoles[claimed.UserID])
+	var needApproval []sportius.RoleID
+	claimed.RoleIDs, needApproval = splitChosenRoles(claimed.RoleIDs, given)
+	requestRoles(requested, claimed.UserID, needApproval)
+	return claimed
 }
