@@ -61,6 +61,9 @@ type TeamRecord struct {
 	LinkRequestFingerprints        map[string]string               `firestore:"linkRequestFingerprints" json:"linkRequestFingerprints"`
 	GuardianLinks                  map[string][]GuardianLink       `firestore:"guardianLinks" json:"guardianLinks"`
 	JoinRequests                   map[string]JoinRequestRecord    `firestore:"joinRequests" json:"joinRequests"`
+	// RequestedRoles holds, by user ID, the roles that a member asked for and
+	// that another member has not approved or rejected yet.
+	RequestedRoles map[string][]sportius.RoleID `firestore:"requestedRoles" json:"requestedRoles"`
 }
 
 // GuardianLink is a contact-to-contact relationship projection. The generic
@@ -162,6 +165,7 @@ func CloneTeamRecord(v TeamRecord) TeamRecord {
 		LinkRequestFingerprints:        cloneMap(v.LinkRequestFingerprints),
 		GuardianLinks:                  make(map[string][]GuardianLink, len(v.GuardianLinks)),
 		JoinRequests:                   make(map[string]JoinRequestRecord, len(v.JoinRequests)),
+		RequestedRoles:                 cloneRoleMap(v.RequestedRoles),
 	}
 	for playerID, links := range v.GuardianLinks {
 		result.GuardianLinks[playerID] = append([]GuardianLink(nil), links...)

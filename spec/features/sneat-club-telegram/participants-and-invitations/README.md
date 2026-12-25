@@ -49,7 +49,9 @@ a non-member contact is created before issuing the invitation. The generic invit
 claims that same contact and its space membership; Sportius stores optional
 suggested participant roles separately.
 
-Invitees may accept, remove or add Sportius roles (including none). Acceptance MUST
+Invitees may accept, remove or add Sportius roles (including none). Suggested roles
+are granted by the inviter; a team role that the invitee adds beyond those follows
+the self-assignment and approval rule for joining a team. Acceptance MUST
 apply those roles to the contact claimed by Invitus and MUST NOT create a second
 contact. Invalid or expired invitations create neither membership nor Sportius
 participant projections. Inspection and acceptance MUST validate the opaque

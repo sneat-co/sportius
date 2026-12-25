@@ -180,7 +180,13 @@ func (s *Service) acceptTeamInvitation(
 		if !ok {
 			return nil, ErrNotFound
 		}
-		participant := reconcileClaimedParticipant(team.Participants, participant, func(oldContactID string) {
+		held := mergeRoles(invitation.Invitation.SuggestedRoleIDs, team.Participants[participant.ContactID].RoleIDs)
+		held = mergeRoles(held, team.MemberUserRoles[actorUserID])
+		claimed := participant
+		var needApproval []sportius.RoleID
+		claimed.RoleIDs, needApproval = splitChosenRoles(participant.RoleIDs, held)
+		requestRoles(&team, actorUserID, needApproval)
+		participant := reconcileClaimedParticipant(team.Participants, claimed, func(oldContactID string) {
 			remapTeamContactReferences(&team, oldContactID, participant.ContactID)
 		})
 		team.Participants[participant.ContactID] = participant

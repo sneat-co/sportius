@@ -44,6 +44,13 @@ immediately; approval-required persists a pending request but its approve/reject
 operator UI is pilot-deferred; invite-only requires a valid invitation. A pending
 request MUST NOT create membership.
 
+A joiner or an existing member MAY give themselves only the player,
+parent-guardian, supporter and volunteer roles, where the role is valid for a
+team. Any other role MUST be recorded as a request and MUST NOT take effect until
+another member of the same team approves it; nobody may approve their own request.
+A pending role request MUST NOT delay the membership itself. Team managers need no
+approval. An approval MUST apply only to the roles that were shown to the approver.
+
 #### REQ: team-profile-editing
 
 Trusted administrators MUST be able to browse Players and Staff and edit core
@@ -83,8 +90,15 @@ gender, age, location and image are unset.
 
 **Given** open, approval-required and invite-only teams,
 **When** a user selects Player and Coach and attempts each join,
-**Then** the open join succeeds, the approval flow requests approval, and invite-only
-rejects the attempt without a valid invitation.
+**Then** the open join succeeds with Player while Coach waits for another member's
+approval, the approval flow requests approval, and invite-only rejects the attempt
+without a valid invitation.
+
+### AC: staff-roles-need-another-member (verifies REQ:join-roles-and-policy)
+
+**Given** a member who asked for Coach,
+**When** the member tries to approve it, and then another member approves it,
+**Then** the first attempt is refused and Coach is granted only by the second.
 
 ### AC: team-profile-consent (verifies REQ:profile-consent)
 

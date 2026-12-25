@@ -150,13 +150,15 @@ func TestJoinPoliciesAndRoleSelection(t *testing.T) {
 		policy     sportius.JoinPolicy
 		roles      []sportius.RoleID
 		wantStatus sportius.JoinStatus
+		wantRoles  int
 	}{
-		{name: "open one role", policy: sportius.JoinPolicyOpen, roles: []sportius.RoleID{sportius.RolePlayer}, wantStatus: sportius.JoinStatusJoined},
-		{name: "open multiple roles", policy: sportius.JoinPolicyOpen, roles: []sportius.RoleID{sportius.RolePlayer, sportius.RoleCoach}, wantStatus: sportius.JoinStatusJoined},
+		{name: "open one role", policy: sportius.JoinPolicyOpen, roles: []sportius.RoleID{sportius.RolePlayer}, wantStatus: sportius.JoinStatusJoined, wantRoles: 1},
+		{name: "open multiple roles", policy: sportius.JoinPolicyOpen, roles: []sportius.RoleID{sportius.RolePlayer, sportius.RoleVolunteer}, wantStatus: sportius.JoinStatusJoined, wantRoles: 2},
+		{name: "open staff role needs approval", policy: sportius.JoinPolicyOpen, roles: []sportius.RoleID{sportius.RolePlayer, sportius.RoleCoach}, wantStatus: sportius.JoinStatusJoined, wantRoles: 1},
 		{name: "open no role", policy: sportius.JoinPolicyOpen, roles: nil, wantStatus: sportius.JoinStatusJoined},
-		{name: "open parent role", policy: sportius.JoinPolicyOpen, roles: []sportius.RoleID{sportius.RoleParentGuardian}, wantStatus: sportius.JoinStatusJoined},
-		{name: "approval required", policy: sportius.JoinPolicyApprovalRequired, roles: []sportius.RoleID{sportius.RolePlayer}, wantStatus: sportius.JoinStatusRequested},
-		{name: "invite only", policy: sportius.JoinPolicyInviteOnly, roles: []sportius.RoleID{sportius.RolePlayer}, wantStatus: sportius.JoinStatusInviteRequired},
+		{name: "open parent role", policy: sportius.JoinPolicyOpen, roles: []sportius.RoleID{sportius.RoleParentGuardian}, wantStatus: sportius.JoinStatusJoined, wantRoles: 1},
+		{name: "approval required", policy: sportius.JoinPolicyApprovalRequired, roles: []sportius.RoleID{sportius.RolePlayer}, wantStatus: sportius.JoinStatusRequested, wantRoles: 1},
+		{name: "invite only", policy: sportius.JoinPolicyInviteOnly, roles: []sportius.RoleID{sportius.RolePlayer}, wantStatus: sportius.JoinStatusInviteRequired, wantRoles: 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -169,7 +171,7 @@ func TestJoinPoliciesAndRoleSelection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if response.Status != tc.wantStatus || len(response.RoleIDs) != len(tc.roles) {
+			if response.Status != tc.wantStatus || len(response.RoleIDs) != tc.wantRoles {
 				t.Fatalf("response = %#v", response)
 			}
 			if tc.wantStatus == sportius.JoinStatusRequested && response.MembershipRequestID == "" {

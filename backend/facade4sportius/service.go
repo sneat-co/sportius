@@ -345,6 +345,7 @@ func (s *Service) CreateTeam(ctx context.Context, actorUserID string, request sp
 		LinkRequestFingerprints:        make(map[string]string),
 		GuardianLinks:                  make(map[string][]models4sportius.GuardianLink),
 		JoinRequests:                   make(map[string]models4sportius.JoinRequestRecord),
+		RequestedRoles:                 make(map[string][]sportius.RoleID),
 	}
 	if err = s.repository.Update(ctx, func(writer RepositoryWriter) error {
 		for _, team := range writer.ListTeams() {
@@ -556,6 +557,9 @@ func applyTeamProfilePatch(profile *sportius.TeamProfile, patch teamProfilePatch
 	}
 }
 
+// JoinTeam adds the actor to a team, or adds roles to an existing member. Roles
+// that nobody may give themselves are not in the response: they wait for another
+// member, see DecideTeamRoleRequest.
 func (s *Service) JoinTeam(ctx context.Context, actorUserID, spaceID string, request sportius.JoinTeamRequest) (sportius.JoinTeamResponse, error) {
 	if err := validateActor(actorUserID); err != nil {
 		return sportius.JoinTeamResponse{}, err
@@ -622,7 +626,7 @@ func (s *Service) JoinTeam(ctx context.Context, actorUserID, spaceID string, req
 		participant, hasParticipant := participantByUserID(team.Participants, actorUserID)
 		if !hasParticipant {
 			participant, err = s.createUserParticipant(
-				ctx, actorUserID, spaceID, participantRequestID, mergeRoles(team.MemberUserRoles[actorUserID], roles), false,
+				ctx, actorUserID, spaceID, participantRequestID, team.MemberUserRoles[actorUserID], false,
 			)
 			if err != nil {
 				return sportius.JoinTeamResponse{}, err
@@ -640,7 +644,8 @@ func (s *Service) JoinTeam(ctx context.Context, actorUserID, spaceID string, req
 			if current, ok := participantByUserID(stored.Participants, actorUserID); ok {
 				participant = current
 			}
-			response.RoleIDs = mergeRoles(mergeRoles(stored.MemberUserRoles[actorUserID], participant.RoleIDs), roles)
+			held := mergeRoles(stored.MemberUserRoles[actorUserID], participant.RoleIDs)
+			response.RoleIDs = joinRoles(&stored, actorUserID, joinKey, held, roles, access.CanManage)
 			stored.MemberUserRoles[actorUserID] = response.RoleIDs
 			participant.RoleIDs = mergeRoles(participant.RoleIDs, response.RoleIDs)
 			stored.Participants[participant.ContactID] = participant
@@ -704,11 +709,7 @@ func (s *Service) JoinTeam(ctx context.Context, actorUserID, spaceID string, req
 			existingFingerprint != joinFingerprint {
 			return ErrConflict
 		}
-		if currentRoles, joined := stored.MemberUserRoles[actorUserID]; joined {
-			response.RoleIDs = mergeRoles(currentRoles, roles)
-		} else {
-			response.RoleIDs = roles
-		}
+		response.RoleIDs = joinRoles(&stored, actorUserID, joinKey, stored.MemberUserRoles[actorUserID], roles, access.CanManage)
 		stored.MemberUserRoles[actorUserID] = response.RoleIDs
 		participant.RoleIDs = response.RoleIDs
 		stored.Participants[participant.ContactID] = participant

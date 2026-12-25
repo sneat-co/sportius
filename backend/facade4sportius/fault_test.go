@@ -48,6 +48,7 @@ func (r steppedRepository) Update(ctx context.Context, fn func(RepositoryWriter)
 
 const (
 	worldTeam           = "team-1"
+	worldAsker          = "asker-contact"
 	worldClub           = "club-2"
 	worldPlayer         = "contact-3"
 	worldGuardian       = "contact-4"
@@ -101,6 +102,18 @@ func seedWorld(t *testing.T, repository Repository) *fakeCorePort {
 		RequestID: "world-rename", Name: pointer("World Club"),
 	}))
 	must(fixture.service.PutPersonalSport(ctx, "owner", sportius.SportTennis, sportius.PutPersonalSportRequest{}))
+	// A member waits for another one to confirm that they are the coach.
+	core.spaceMembers[worldApprovalTeam]["asker"] = true
+	must(nil, repository.Update(ctx, func(writer RepositoryWriter) error {
+		team, _ := writer.GetTeam(worldApprovalTeam)
+		team.Participants[worldAsker] = sportius.Participant{
+			ContactID: worldAsker, UserID: "asker", DisplayName: "Ash Asker", RoleIDs: roleIDs(sportius.RolePlayer), SpaceMember: true,
+		}
+		team.MemberUserRoles["asker"] = roleIDs(sportius.RolePlayer)
+		team.RequestedRoles["asker"] = roleIDs(sportius.RoleCoach)
+		writer.PutTeam(team)
+		return nil
+	}))
 	return core
 }
 
@@ -227,7 +240,25 @@ func commandCases() map[string]commandCase {
 			return ran(s.AcceptInvitation(ctx, "member", invitationID, sportius.AcceptInvitationRequest{RequestID: "new", ClaimToken: token}))
 		}
 	}
+	decide := func(approve bool) command {
+		return func(ctx context.Context, s *Service) error {
+			return ran(s.DecideTeamRoleRequest(ctx, "owner", worldApprovalTeam, TeamRoleRequestDecision{
+				ContactID: worldAsker, RoleIDs: roleIDs(sportius.RoleCoach), Approve: approve,
+			}))
+		}
+	}
 	return map[string]commandCase{
+		"JoinOpenTeamAsStaff": {run: join("member", worldTeam, sportius.RoleCoach)},
+		"JoinByInvitationAsStaff": {run: func(ctx context.Context, s *Service) error {
+			return ran(s.JoinTeam(ctx, "member", worldTeam, sportius.JoinTeamRequest{
+				RequestID: "new", InvitationID: worldTeamInvitation, ClaimToken: "token-1", RoleIDs: roleIDs(sportius.RoleCoach),
+			}))
+		}},
+		"ApproveRole": {run: decide(true)},
+		"RejectRole":  {run: decide(false)},
+		"ListRoleRequests": {run: func(ctx context.Context, s *Service) error {
+			return ran(s.ListTeamRoleRequests(ctx, "owner", worldApprovalTeam))
+		}},
 		"CreateTeam":                  {run: createTeamCommand("New Team"), conflicting: createTeamCommand("Other Team"), creates: true},
 		"CreateClub":                  {run: createClubCommand("New Club"), conflicting: createClubCommand("Other Club"), creates: true},
 		"UpdateTeam":                  {run: updateTeam("Renamed"), conflicting: updateTeam("Renamed Otherwise")},
