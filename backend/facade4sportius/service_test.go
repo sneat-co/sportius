@@ -13,6 +13,9 @@ import (
 type fakeCorePort struct {
 	mu sync.Mutex
 
+	// before, when set, runs ahead of every port call and can fail it.
+	before func(call string) error
+
 	nextSpace      int
 	nextContact    int
 	nextInvitation int
@@ -61,7 +64,17 @@ func newFakeCorePort() *fakeCorePort {
 	}
 }
 
+func (f *fakeCorePort) step(call string) error {
+	if f.before == nil {
+		return nil
+	}
+	return f.before(call)
+}
+
 func (f *fakeCorePort) CreateSpace(_ context.Context, input CreateSpaceInput) (string, error) {
+	if err := f.step("CreateSpace"); err != nil {
+		return "", err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	key := string(input.Kind) + "\x00" + input.OwnerUserID + "\x00" + input.RequestID
@@ -79,6 +92,9 @@ func (f *fakeCorePort) CreateSpace(_ context.Context, input CreateSpaceInput) (s
 }
 
 func (f *fakeCorePort) UpdateSpaceName(_ context.Context, input UpdateSpaceNameInput) error {
+	if err := f.step("UpdateSpaceName"); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.updatedNames = append(f.updatedNames, input)
@@ -86,6 +102,9 @@ func (f *fakeCorePort) UpdateSpaceName(_ context.Context, input UpdateSpaceNameI
 }
 
 func (f *fakeCorePort) EnsureSpaceMember(_ context.Context, input EnsureSpaceMemberInput) error {
+	if err := f.step("EnsureSpaceMember"); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.members = append(f.members, input)
@@ -99,6 +118,9 @@ func (f *fakeCorePort) EnsureSpaceMember(_ context.Context, input EnsureSpaceMem
 }
 
 func (f *fakeCorePort) CreateContact(_ context.Context, input CreateContactInput) (string, error) {
+	if err := f.step("CreateContact"); err != nil {
+		return "", err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	key := input.SpaceID + "\x00" + input.RequestID
@@ -120,6 +142,9 @@ func (f *fakeCorePort) CreateContact(_ context.Context, input CreateContactInput
 }
 
 func (f *fakeCorePort) GetSpaceContact(_ context.Context, input GetSpaceContactInput) (CoreContact, error) {
+	if err := f.step("GetSpaceContact"); err != nil {
+		return CoreContact{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	contact, ok := f.spaceContacts[input.SpaceID][input.ContactID]
@@ -133,6 +158,9 @@ func (f *fakeCorePort) GetSpaceContact(_ context.Context, input GetSpaceContactI
 }
 
 func (f *fakeCorePort) LinkContacts(_ context.Context, input LinkContactsInput) error {
+	if err := f.step("LinkContacts"); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.contactLinks = append(f.contactLinks, input)
@@ -140,6 +168,9 @@ func (f *fakeCorePort) LinkContacts(_ context.Context, input LinkContactsInput) 
 }
 
 func (f *fakeCorePort) LinkSpaces(_ context.Context, input LinkSpacesInput) error {
+	if err := f.step("LinkSpaces"); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, existing := range f.spaceLinks {
@@ -155,6 +186,9 @@ func (f *fakeCorePort) LinkSpaces(_ context.Context, input LinkSpacesInput) erro
 }
 
 func (f *fakeCorePort) ResolveTeamClubLinks(_ context.Context, input ResolveTeamClubLinksInput) ([]CoreTeamClubLink, error) {
+	if err := f.step("ResolveTeamClubLinks"); err != nil {
+		return nil, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	result := make([]CoreTeamClubLink, 0)
@@ -177,6 +211,9 @@ func (f *fakeCorePort) ResolveTeamClubLinks(_ context.Context, input ResolveTeam
 }
 
 func (f *fakeCorePort) CreateInvitation(_ context.Context, input CoreInvitationInput) (CoreInvitation, error) {
+	if err := f.step("CreateInvitation"); err != nil {
+		return CoreInvitation{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	key := input.ActorUserID + "\x00" + input.RequestID
@@ -200,6 +237,9 @@ func (f *fakeCorePort) CreateInvitation(_ context.Context, input CoreInvitationI
 }
 
 func (f *fakeCorePort) ResolveInvitation(_ context.Context, input CoreResolveInvitationInput) (CoreInvitationResolution, error) {
+	if err := f.step("ResolveInvitation"); err != nil {
+		return CoreInvitationResolution{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	target, ok := f.invitationTargets[input.InvitationID]
@@ -219,6 +259,9 @@ func (f *fakeCorePort) ResolveInvitation(_ context.Context, input CoreResolveInv
 }
 
 func (f *fakeCorePort) AcceptInvitation(_ context.Context, input CoreAcceptInvitationInput) (CoreInvitationClaim, error) {
+	if err := f.step("AcceptInvitation"); err != nil {
+		return CoreInvitationClaim{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	target, ok := f.invitationTargets[input.InvitationID]
@@ -268,14 +311,23 @@ func (f *fakeCorePort) claimToken(invitationID string) string {
 }
 
 func (f *fakeCorePort) UserDisplayName(_ context.Context, userID string) (string, error) {
+	if err := f.step("UserDisplayName"); err != nil {
+		return "", err
+	}
 	return f.displayNames[userID], nil
 }
 
 func (f *fakeCorePort) GetPersonalSpaceID(_ context.Context, actorUserID string) (string, error) {
+	if err := f.step("GetPersonalSpaceID"); err != nil {
+		return "", err
+	}
 	return "personal-" + actorUserID, nil
 }
 
 func (f *fakeCorePort) GetSpaceAccess(_ context.Context, actorUserID, spaceID string) (SpaceAccess, error) {
+	if err := f.step("GetSpaceAccess"); err != nil {
+		return SpaceAccess{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return SpaceAccess{
@@ -285,6 +337,9 @@ func (f *fakeCorePort) GetSpaceAccess(_ context.Context, actorUserID, spaceID st
 }
 
 func (f *fakeCorePort) ListUserSportSpaces(_ context.Context, actorUserID string) ([]UserSportSpaceAccess, error) {
+	if err := f.step("ListUserSportSpaces"); err != nil {
+		return nil, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	result := make([]UserSportSpaceAccess, 0)
@@ -302,6 +357,9 @@ func (f *fakeCorePort) ListUserSportSpaces(_ context.Context, actorUserID string
 }
 
 func (f *fakeCorePort) ListSpaceMembers(_ context.Context, spaceID string) ([]CoreSpaceMember, error) {
+	if err := f.step("ListSpaceMembers"); err != nil {
+		return nil, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	result := make([]CoreSpaceMember, 0, len(f.spaceMembers[spaceID]))
