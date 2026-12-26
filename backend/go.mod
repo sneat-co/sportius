@@ -8,14 +8,14 @@ require (
 	github.com/dal-go/dalgo v0.105.6
 	github.com/dal-go/record v0.1.6-0.20261201094123-a7001b3b931a
 	github.com/sneat-co/sneat-ext-contracts/sportius v0.3.4
-	github.com/sneat-co/sneat-go-core v0.93.2
+	github.com/sneat-co/sneat-go-core v0.93.5
 )
 
 require (
 	github.com/RoaringBitmap/roaring/v2 v2.36.0 // indirect
 	github.com/bits-and-blooms/bitset v1.29.0 // indirect
 	github.com/mschoch/smat v0.2.0 // indirect
-	github.com/strongo/analytics v0.2.17 // indirect
+	github.com/strongo/analytics v0.2.18 // indirect
 	github.com/strongo/logus v0.4.11 // indirect
 	github.com/strongo/random v0.0.3 // indirect
 	github.com/strongo/validation v0.0.21 // indirect
